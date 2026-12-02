@@ -36,6 +36,7 @@ const State = defineDoc<{ conversations: Record<string, ConversationId>; pending
   initial: () => ({ conversations: {}, pending: null }), checkpointWhen: () => true,
 });
 export interface RunInput {
+  consultOnly?: boolean;
   home: string; cwd?: string; memoryDir?: string; model?: string; baseUrl?: string;
   prompt?: string; requestId?: string; sessionKey?: string; instructions?: string; resumeOnly?: boolean; costReporter?: "adapter"; allowShell?: boolean;
 }
@@ -96,10 +97,11 @@ export function runFailureMessage(result: unknown, model: string) {
 export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedModels?: Models, signal?: AbortSignal, suppliedConnections?: Connections): Promise<RunResult> {
   // Doer integration is on only when all four DOER_* variables are in the environment. Read before taking the lock.
   const doer = doerConfig();
+  if (input.consultOnly && doer) throw new Error("Consultation runs cannot use Doer tools.");
   const home = await fs.realpath(input.home);
   const manifest = await readManifest(home);
   const settings = await readSettings(home);
-  const cwd = await fs.realpath(input.cwd || settings.cwd || home);
+  const cwd = await fs.realpath(input.consultOnly ? home : input.cwd || settings.cwd || home);
   if (!(await fs.stat(cwd)).isDirectory()) throw new Error("Working directory must be a directory");
   const memory = await fs.realpath(input.memoryDir || path.join(home, "memory"));
   if (memory !== await fs.realpath(path.join(home, "memory"))) throw new Error("Bind Doer memory to agentHome/memory so interactive use and export share the same memory.");
@@ -142,7 +144,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
     emit({ type: "memory_active", revision: active.revision, characters: active.characters, estimatedTokens: active.estimatedTokens, warning: active.warning });
     const registry = createRegistry();
     const activity = new Activity(home, emit);
-    await connections.sync(settings, cwd, emit, runSignal);
+    if (!input.consultOnly) await connections.sync(settings, cwd, emit, runSignal);
     runSignal.throwIfAborted();
     const doerClient = doer ? new DoerClient(doer, runSignal) : undefined;
     if (doerClient) {
@@ -152,8 +154,10 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
       for (const [key, value] of Object.entries(doerStart.wake)) if (!process.env[key]) { doerEnvBefore.set(key, process.env[key]); process.env[key] = value; }
       runSignal.throwIfAborted();
     }
-    const permissions = { ...settings.permissions };
-    if (input.allowShell !== undefined) { permissions.shell = input.allowShell; permissions.files = input.allowShell; }
+    const permissions = input.consultOnly
+      ? { shell: false, files: false, mcp: false, network: false, browser: false, desktop: false }
+      : { ...settings.permissions };
+    if (!input.consultOnly && input.allowShell !== undefined) { permissions.shell = input.allowShell; permissions.files = input.allowShell; }
     let currentRequestId = input.requestId || "recovery";
     const textResult = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });
     const memoryExtension = defineExtension({ name: "agent-memory", sections: [section("memory", () =>
@@ -173,7 +177,11 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
           parameters: Type.Object({ changes: Type.Array(Type.Object({ path: Type.String(),content:Type.Union([Type.String(),Type.Null()]),expectedHash:Type.String() })), reason:Type.String(),sourceIds:Type.Array(Type.String()) }), replay:"safe",
           execute: async(args,api)=>{if(!hasRecallSources(home,args.sourceIds))throw new Error("Use actual source IDs from recall_search");const revision=await updateMemory(home,args.changes,args.reason,digest(String(api.taskId)),args.sourceIds.length?args.sourceIds:[`${currentRequestId}:user`,`tool:${api.callId}`]);emit({type:"memory",revision});return textResult({revision,activation:"next turn"});} }),
       ] });
-    registry.install({ ...memoryExtension, tools: memoryExtension.tools?.map(t => activity.wrap(t)) });
+    const consultationTools = new Set(["history_search", "history_read", "memory_read", "memory_search", "recall_search"]);
+    const memoryTools = (memoryExtension.tools || [])
+      .filter(t => !input.consultOnly || consultationTools.has(t.name))
+      .map(t => activity.wrap(t));
+    registry.install({ ...memoryExtension, tools: memoryTools });
     const skillTool = defineTool({ name: "skill_read", description: "Load an installed skill by catalog name before using it.",
       parameters: Type.Object({ name: Type.String() }), replay: "safe", execute: async args => {
         const skill = await readSkill(home, args.name);
@@ -181,9 +189,9 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
         return { output: [{ type: "text", text: skill.content }] };
       } });
     registry.install(defineExtension({ name: "agent-skills", sections: [section("skills", () => skillCatalog(home))], tools: [activity.wrap(skillTool)] }));
-    const coding = (CodingTools.tools || []).filter(t => t.name === "read" || (t.name === "bash" ? permissions.shell : permissions.files)).map(t => activity.wrap(t.name === "bash" ? boundedBash(t) : t));
+    const coding = (input.consultOnly ? [] : CodingTools.tools || []).filter(t => t.name === "read" || (t.name === "bash" ? permissions.shell : permissions.files)).map(t => activity.wrap(t.name === "bash" ? boundedBash(t) : t));
     registry.install({ ...CodingTools, tools: coding });
-    const mcpTools = connections.tools().map(t => activity.wrap(t));
+    const mcpTools = (input.consultOnly ? [] : connections.tools()).map(t => activity.wrap(t));
     registry.install(defineExtension({ name: "mcp-connections", tools: mcpTools }));
     const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 }) });
     const codeTools = permissions.shell && permissions.files ? (codemode.tools || []).map(t => activity.wrap(t)) : [];
@@ -195,7 +203,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
     const capabilities = () => capabilityReport({ ...settings, permissions }, connections, cwd);
     const statusTool = activity.wrap(defineTool({ name: "capabilities", description: "Inspect live host permissions, connected MCP servers and tools before answering connectivity questions.", parameters: Type.Object({}), replay: "safe", execute: async () => textResult(capabilities()) }));
     registry.install(defineExtension({ name: "host-capabilities", sections: [section("host-capabilities", () => JSON.stringify(capabilities())), section("betta-agent", () => operatingBrief())], tools: [statusTool] }));
-    const allowedTools = [statusTool, ...networkTools, ...coding, ...(memoryExtension.tools || []).map(t => activity.wrap(t)), activity.wrap(skillTool), ...mcpTools, ...codeTools];
+    const allowedTools = [statusTool, ...networkTools, ...coding, ...memoryTools, activity.wrap(skillTool), ...mcpTools, ...codeTools];
     if (doerClient && doerStart) {
       const extension = doerExtension(doerClient, await doerBriefing(doerClient, doerStart, emit));
       const doerTools = (extension.tools || []).map(t => activity.wrap(t));
@@ -227,7 +235,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
     abortHandler = () => {
       abortWork = (async () => {
         const state = await runtime.snapshot(State, context);
-        if (state?.pending) {
+        if (state?.pending && (!input.consultOnly || state.pending.requestId === input.requestId)) {
           const conversation = await runtime.conversation(state.pending.conversation, context);
           await conversation?.abort(context);
           await runtime.commit(async tx => { (await tx.doc(State)).pending = null; }, context);
@@ -235,8 +243,44 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
       })().catch(error => emit({ type: "error", message: String(error) }));
     };
     runSignal.addEventListener("abort", abortHandler, { once: true });
+    // Stream the in-flight answer: the runtime commits a throttled partial into pi.live; emit only what is new.
+    const streamLive = async (id: ConversationId): Promise<() => void> => {
+      let shown = { text: "", thinking: "" };
+      type Live = { generation?: { message?: { content?: unknown } } } | undefined;
+      const parts = (message: { content?: unknown }, kind: "text" | "thinking") => {
+        const content = message?.content;
+        return Array.isArray(content) ? content.filter(c => c?.type === kind).map(c => String((kind === "text" ? c.text : c.thinking) ?? "")).join("\n\n") : "";
+      };
+      const push = (kind: "text" | "thinking", now: string) => {
+        const before = shown[kind];
+        if (now.length > before.length && now.startsWith(before)) emit({ type: `${kind}_delta`, text: now.slice(before.length) });
+        shown[kind] = now;
+      };
+      try {
+        const observation = await runtime.observeConversation(id, { advance: call => {
+          if (call.kind !== "value") return;
+          const live = call.value.docs["pi.live"] as Live, message = live?.generation?.message;
+          if (!message) {
+            if (shown.text || shown.thinking) emit({ type: "text_end" });
+            shown = { text: "", thinking: "" };
+            return;
+          }
+          push("thinking", parts(message, "thinking"));
+          push("text", parts(message, "text"));
+        }, end: () => {} }, context, { min: 1, max: 4 });
+        return () => { observation.detach(); if (shown.text || shown.thinking) emit({ type: "text_end" }); };
+      } catch {
+        return () => {};
+      }
+    };
     const settle = async (submission: Submission) => {
-      const result = await submission.wait(context);
+      const stop = conversationId ? await streamLive(conversationId) : () => {};
+      let result: Awaited<ReturnType<Submission["wait"]>>;
+      try {
+        result = await submission.wait(context);
+      } finally {
+        stop();
+      }
       if (result.status !== "done" || result.type !== "input") {
         await runtime.commit(async tx => { (await tx.doc(State)).pending = null; }, context);
         throw new Error(runFailureMessage(result, selected));
@@ -266,6 +310,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
     }
     if (state.pending) {
       const pending = state.pending;
+      if (input.consultOnly && requestId !== pending.requestId) throw new Error("This agent has unfinished work. Resume that run before asking a new question.");
       currentRequestId = pending.requestId;
       starting = pending.usageStart || starting;
       if (pending.model !== selected) throw new Error(`Resume unfinished work with ${pending.model} before changing models.`);

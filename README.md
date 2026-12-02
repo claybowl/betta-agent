@@ -179,6 +179,16 @@ state/owner.sqlite      single-owner lock
 
 App-wide settings live in `~/.donjon/` (`settings.json`, `credentials.json`). Set `DONJON_CONFIG_DIR` to move it.
 
+### Calling a local agent from Codex
+
+Expose only the homes you want Codex to call. For example, with Betta installed and a local Don profile:
+
+```sh
+codex mcp add betta -- betta-agents mcp "don=$HOME/.donjon/agents/don"
+```
+
+Start a new Codex session and ask it to use `ask_agent` with `agent: "don"`. You can pass multiple alias and home pairs to expose additional agents. Each call starts its own conversation and uses the agent's saved model and memory. The exchange is recorded in recall. The call can read agent memory and history; its tool access is limited to consultation. Include the project context in the message. To retry an interrupted call, reuse the request ID with the same message. Calls share the home lock with interactive Betta, so an active run can report that the agent is busy.
+
 ### Exporting an agent
 
 `export` copies an agent to a new folder. A plain export creates a **new agent** with the same memory, skills and settings. `--continuation` keeps the **same identity** and its conversation state. `--history` also keeps memory's Git history. Exported MCP connections are switched off. Review memory and transcripts before sharing an export.
