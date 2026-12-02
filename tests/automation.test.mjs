@@ -33,8 +33,8 @@ test('tool previews unwrap JSON envelopes into short readable lines', async () =
   const { toolPreview } = await import('../dist/tui.js');
   const guide = JSON.stringify({ ok: true, data: { content: Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') } });
   const shown = toolPreview(guide);
-  assert.match(shown, /^ {2}line 0\n {2}line 1\n/); assert.doesNotMatch(shown, /\\n/);
-  assert.match(shown, /… 28 more lines/);
+  assert.match(shown, /^ {4}│ line 0\n {4}│ line 1\n/); assert.doesNotMatch(shown, /\\n/);
+  assert.match(shown, /… 34 more lines/);
   assert.match(toolPreview('{"a":1}'), /"a": 1/);
 });
 test('run failures name the model and the way out', async () => {
