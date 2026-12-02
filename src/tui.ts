@@ -25,7 +25,7 @@ const palettes: Record<Exclude<ThemeName, 'plain'>, Record<ToneName, Tone>> = {
   purple: { accent: [135, 95, 255, 99], second: [175, 135, 255, 141], third: [215, 175, 255, 183], dim: [138, 138, 138, 245], ok: [135, 175, 135, 108], warn: [215, 175, 95, 179], err: [215, 135, 135, 174] },
 };
 type Paint = (text: unknown) => string;
-export interface Theme extends Record<ToneName, Paint> { name: ThemeName; strong: Paint; gradient(lines: string[]): string[] }
+export interface Theme extends Record<ToneName, Paint> { name: ThemeName; strong: Paint; italic: Paint; gradient(lines: string[]): string[] }
 export function makeTheme(name: ThemeName, enabled: boolean): Theme {
   const on = enabled && name !== 'plain', palette = palettes[name === 'plain' ? 'magic' : name];
   const truecolor = /truecolor|24bit/i.test(process.env.COLORTERM || '');
@@ -34,6 +34,7 @@ export function makeTheme(name: ThemeName, enabled: boolean): Theme {
   const stops = [palette.accent, palette.third, palette.second];
   return {
     name, strong: paint(palette.accent, true),
+    italic: value => on ? "\x1b[3m" + clean(value) + "\x1b[23m" : clean(value),
     accent: paint(palette.accent), second: paint(palette.second), third: paint(palette.third), dim: paint(palette.dim),
     ok: paint(palette.ok), warn: paint(palette.warn), err: paint(palette.err),
     gradient: lines => lines.map((text, i) => {
@@ -161,15 +162,29 @@ export interface LineOptions { label: string; theme: Theme; history?: string[]; 
 /** Resolves with the entered line, or null when the user leaves with Ctrl-C / Ctrl-D on an empty line. */
 export function readLine(o: LineOptions): Promise<string | null> {
   const { theme } = o, label = clean(o.label), labelW = width(label), region = new Region(), history = o.history || [];
-  let buf: string[] = [], pos = 0, selected = 0, dismissed = false, past = -1, draft = '';
+  let buf: string[] = [], pos = 0, selected = 0, dismissed = false, past = -1, draft = '', pasting = false, queued = false;
   const text = () => buf.join('');
-  const menu = () => dismissed || !o.commands ? [] : matchCommands(o.commands, text());
+  const menu = () => dismissed || !o.commands || buf.includes('\n') ? [] : matchCommands(o.commands, text());
   const set = (value: string) => { buf = chars(value); pos = buf.length; };
   const edited = () => { selected = 0; dismissed = false; past = -1; };
+  const insert = (value: string) => { const added = chars(value.replace(/\r\n?/g, '\n').replace(/\t/g, '  ')).filter(c => c === '\n' || (c >= ' ' && c !== '\x7f')); buf.splice(pos, 0, ...added); pos += added.length; edited(); };
+  // Lays the buffer out into terminal rows: hard breaks start a new row indented under the label, long rows wrap.
+  const layout = () => {
+    const w = columns() - 1, rows: { cells: string[]; hard: boolean }[] = [{ cells: [], hard: true }];
+    let row = 0, col = labelW, at: [number, number] = [0, labelW];
+    (o.mask ? buf.map(() => '•') : buf).forEach((c, i) => {
+      if (i === pos) at = [row, col];
+      if (c === '\n') { rows.push({ cells: [], hard: true }); row++; col = labelW; return; }
+      if (col >= w) { rows.push({ cells: [], hard: false }); row++; col = 0; }
+      rows[row].cells.push(c); col++;
+    });
+    if (pos >= buf.length) at = col >= w ? [row + 1, 0] : [row, col];
+    if (at[0] >= rows.length) rows.push({ cells: [], hard: false });
+    const lines = rows.map((r, i) => (!i ? theme.strong(label) : r.hard ? theme.dim(pad(labelW > 2 ? '  ┊' : '┊', labelW)) : '') + r.cells.join(''));
+    return { lines, at, w };
+  };
   const draw = (final = false) => {
-    const w = columns() - 1, cells = [...' '.repeat(labelW), ...(o.mask ? buf.map(() => '•') : buf)], lines: string[] = [];
-    for (let i = 0; i * w < cells.length + 1; i++) lines.push(cells.slice(i * w, (i + 1) * w).join(''));
-    lines[0] = theme.strong(label) + lines[0].slice(labelW);
+    const { lines, at, w } = layout();
     if (final) { region.draw(lines, lines.length - 1, 0); process.stdout.write('\r\n'); return; }
     const items = menu(), inputRows = lines.length;
     if (items.length) {
@@ -181,23 +196,39 @@ export function readLine(o: LineOptions): Promise<string | null> {
       });
       lines.push(theme.dim(clip(`  ↑↓ select · Tab complete · Enter run · Esc close${items.length > size ? ` · ${selected + 1}/${items.length}` : ''}`, w)));
     } else if (!buf.length && o.hint) lines.push(theme.dim(clip('  ' + o.hint, w)));
-    const at = labelW + pos;
-    region.draw(lines, Math.floor(at / w), at % w);
+    else if (buf.includes('\n') && !o.mask) lines.push(theme.dim(clip(`  ${buf.filter(c => c === '\n').length + 1} lines · Enter sends · Alt/Shift+Enter or Ctrl-J adds a line`, w)));
+    region.draw(lines, at[0], at[1]);
   };
+  // A big paste arrives as thousands of keypresses; redraw once per burst instead of once per character.
+  const later = () => { if (!queued) { queued = true; setImmediate(() => { queued = false; draw(); }); } };
+  const bracketed = Boolean(process.stdout.isTTY);
+  if (bracketed) process.stdout.write('\x1b[?2004h');
+  const done = () => { if (bracketed) process.stdout.write('\x1b[?2004l'); };
   draw();
   return keys<string | null>((typed, key, finish) => {
     const items = menu(), name = key.name;
-    if (name === 'return' || name === 'enter') {
+    if (name === 'paste-start') { pasting = true; return; }
+    if (name === 'paste-end') { pasting = false; return later(); }
+    if (pasting) { insert(name === 'return' || name === 'enter' ? '\n' : typed ?? ''); return later(); }
+    if ((name === 'return' || name === 'enter') && (key.meta || key.shift)) { insert('\n'); return later(); }
+    // Enter sends CR ("return"); a bare LF ("enter") is Ctrl-J or a pasted line break.
+    if (name === 'enter') { insert('\n'); return later(); }
+    if (name === 'return') {
+      if (queued) { /* Unbracketed paste burst: Enter mid-burst is a line break, not a send. */ insert('\n'); return later(); }
       if (items.length) set(items[Math.min(selected, items.length - 1)].name);
-      draw(true); return finish(text());
+      draw(true); done(); return finish(text());
     }
-    if (key.ctrl && name === 'c') { if (buf.length) { set(''); edited(); } else { draw(true); return finish(null); } }
-    else if (key.ctrl && name === 'd') { if (!buf.length) { draw(true); return finish(null); } buf.splice(pos, 1); edited(); }
+    if (key.ctrl && name === 'c') { if (buf.length) { set(''); edited(); } else { draw(true); done(); return finish(null); } }
+    else if (key.ctrl && name === 'd') { if (!buf.length) { draw(true); done(); return finish(null); } buf.splice(pos, 1); edited(); }
     else if (name === 'tab') { if (items.length) { set(items[Math.min(selected, items.length - 1)].name + ' '); edited(); } }
     else if (name === 'escape') { if (items.length) dismissed = true; }
     else if (name === 'up' || name === 'down') {
       const step = name === 'up' ? -1 : 1;
+      const start = buf.lastIndexOf('\n', pos - 1) + 1, column = pos - start;
+      const target = step < 0 ? (start ? buf.lastIndexOf('\n', start - 2) + 1 : -1) : (buf.indexOf('\n', pos) < 0 ? -1 : buf.indexOf('\n', pos) + 1);
       if (items.length) selected = (Math.min(selected, items.length - 1) + step + items.length) % items.length;
+      else if (target >= 0) { const end = buf.indexOf('\n', target); pos = Math.min(target + column, end < 0 ? buf.length : end); }
+      else if (history.length && past < 0 && buf.includes('\n')) { /* Keep a multi-line draft; history waits until it is sent or cleared. */ }
       else if (history.length) {
         if (past < 0) draft = text();
         past = Math.max(-1, Math.min(history.length - 1, past - step));
@@ -213,10 +244,10 @@ export function readLine(o: LineOptions): Promise<string | null> {
     else if (key.ctrl && name === 'u') { buf.splice(0, pos); pos = 0; edited(); }
     else if (key.ctrl && name === 'k') { buf.splice(pos); edited(); }
     else if (key.ctrl && name === 'w') { let start = pos; while (start && buf[start - 1] === ' ') start--; while (start && buf[start - 1] !== ' ') start--; buf.splice(start, pos - start); pos = start; edited(); }
-    else if (printable(typed, key)) { const added = chars(typed!); buf.splice(pos, 0, ...added); pos += added.length; edited(); }
+    else if (printable(typed, key)) { insert(typed!); return later(); }
     else return;
     draw();
-  }, { signal: o.signal, value: null, cleanup: () => draw(true) });
+  }, { signal: o.signal, value: null, cleanup: () => { draw(true); done(); } });
 }
 
 // ── Picker ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -327,7 +358,7 @@ export function spinner(theme: Theme, text: () => string) {
 }
 
 /** Tool output as a short readable preview: JSON is unwrapped and pretty-printed, strings show their real line breaks. The model still receives the full output. */
-export function toolPreview(text: string, maxLines = 12) {
+export function toolPreview(text: string, maxLines = 6) {
   let shown = text;
   try {
     const value = JSON.parse(text);
@@ -336,5 +367,93 @@ export function toolPreview(text: string, maxLines = 12) {
   } catch { /* plain text */ }
   const lines = clean(shown).split('\n').map(l => l.length > 160 ? l.slice(0, 159) + '…' : l);
   const more = lines.length - maxLines;
-  return '  ' + lines.slice(0, maxLines).join('\n  ') + (more > 0 ? `\n  … ${more} more lines shown to the agent, not here` : '');
+  return '    │ ' + lines.slice(0, maxLines).map(l => l.length > 150 ? l.slice(0, 149) + '…' : l).join('\n    │ ') + (more > 0 ? `\n    ╰ … ${more} more lines (the agent sees all of it)` : '');
+}
+
+// ── Streaming answer ──────────────────────────────────────────────────────────────────────────────────────────
+function styleInline(theme: Theme, text: string, plain: (value: string) => string = String) {
+  const tokens = /(`[^`]+`|\*\*[^*]+\*\*|\*(?!\s)[^*]+?(?<!\s)\*)/g;
+  return text.split(tokens).map((part, index) => {
+    if (index % 2 === 0) return plain(part);
+    if (part.startsWith('`')) return theme.second(part.slice(1, -1));
+    if (part.startsWith('**')) return theme.strong(part.slice(2, -2));
+    return theme.italic(part.slice(1, -1));
+  }).join('');
+}
+
+/** Light markdown for one finished line: headings, bullets, quotes, fences, **bold**, `code`. */
+export function styleLine(theme: Theme, line: string, inFence: boolean): string {
+  if (inFence) return theme.dim('│ ') + theme.second(line);
+  const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+  if (heading) return theme.strong(heading[1].length <= 2 ? '◆ ' : '◇ ') + styleInline(theme, heading[2], theme.strong);
+  const bullet = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+  if (bullet) return bullet[1] + theme.third(/\d/.test(bullet[2]) ? bullet[2] : '•') + ' ' + styleInline(theme, bullet[3]);
+  if (/^>\s?/.test(line)) return theme.third('▌ ') + styleInline(theme, line.replace(/^>\s?/, ''), theme.dim);
+  if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) return theme.dim('─'.repeat(Math.min(40, columns() - 4)));
+  return styleInline(theme, line);
+}
+
+/** Writes an answer as it streams: ordinary prose is immediate and Markdown is finalized at line boundaries. */
+export function answerStream(theme: Theme, out: NodeJS.WriteStream = process.stdout) {
+  let open = '', fence = false, mode: 'idle' | 'text' | 'thinking' = 'idle', any = false;
+  const indent = '  ';
+  // Keep ordinary prose live. Once Markdown begins, keep its unfinished suffix
+  // until line end so formatting never needs to move the cursor across wrapped rows.
+  let printed = 0, buffered = false;
+  const finish = () => {
+    if (mode === 'text' && buffered) {
+      if (/^```/.test(open.trim())) { out.write(theme.dim(fence ? '└──' : '┌── ' + open.trim().slice(3))); fence = !fence; }
+      else if (printed === 0) out.write(styleLine(theme, open, fence));
+      else out.write(styleInline(theme, open.slice(printed)));
+    }
+    printed = 0; buffered = false;
+    open = '';
+  };
+  const write = (kind: 'text' | 'thinking', chunk: string) => {
+    if (mode !== kind) {
+      if (mode !== 'idle') { finish(); out.write('\n'); }
+      out.write(kind === 'text' ? (any ? '\n' : '') : theme.dim(indent + '┊ thinking\n'));
+      mode = kind; any = true;
+    }
+    chunk.replace(/\t/g, '  ').split('\n').forEach((raw, i) => {
+      if (i) { finish(); out.write('\n'); }
+      const piece = clean(raw);
+      if (!piece) return;
+      if (!open) out.write(kind === 'thinking' ? theme.dim(indent + '┊ ') : indent);
+      open += piece;
+      if (kind === 'thinking') out.write(theme.dim(piece));
+      else if (!buffered) {
+        const block = printed === 0 && (fence || /^[\s#>+*\x60_\d-]/.test(open));
+        const marker = piece.search(/[*\x60]/);
+        const count = block ? 0 : marker < 0 ? piece.length : marker;
+        out.write(piece.slice(0, count));
+        printed += count;
+        buffered = count < piece.length;
+      }
+    });
+  };
+  return {
+    text: (chunk: string) => write('text', chunk),
+    thinking: (chunk: string) => write('thinking', chunk),
+    /** Close the current block; returns whether any answer text was shown. */
+    end(): boolean { if (mode !== 'idle') { finish(); out.write('\n'); } const shown = any; mode = 'idle'; fence = false; return shown; },
+    get active() { return mode !== 'idle'; },
+  };
+}
+
+/** One-line summary of a tool call's JSON arguments: the most telling fields, short. */
+export function toolArgs(detail: string, max = 100): string {
+  try {
+    const args = JSON.parse(detail);
+    if (!args || typeof args !== 'object') return clip(clean(detail), max);
+    const preferred = ['command', 'cmd', 'path', 'file_path', 'url', 'query', 'pattern', 'name', 'method'];
+    const keys = [...preferred.filter(k => k in args), ...Object.keys(args).filter(k => !preferred.includes(k))];
+    const value = (v: unknown) => clean(typeof v === 'string' ? v : JSON.stringify(v)).replace(/\s+/g, ' ');
+    const first = keys[0];
+    if (!first) return '';
+    const rest = keys.slice(1, 3).map(k => `${k}=${value(args[k])}`).join(' ');
+    return clip(value(args[first]) + (rest ? '  ' + rest : ''), max);
+  } catch {
+    return clip(clean(detail).replace(/\s+/g, ' '), max);
+  }
 }

@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-11-27
 
+- Stream interactive replies and render Markdown across wrapped terminal lines. Bracketed multiline paste stays in the editor until submitted.
+- Expose opt-in, memory-backed local agent consultation over MCP.
 - Chat and run show when a provider has been silent for several seconds and when a durable retry has been scheduled.
-
 - Default turn limit raised from 50 to 150 tool rounds (cap 1000); agents still on the old 50 move up once. Hitting the limit now says to type "continue".
 - Shell commands default to a 120-second timeout instead of none, and the bash tool tells the model each call is a fresh shell with stdin closed.
 - Provider billing and rate-limit errors (402/429) show the provider's message instead of raw JSON.

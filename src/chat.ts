@@ -14,7 +14,7 @@ import { inspectSkills, readSkill } from './skills.js';
 import { readActions } from './activity.js';
 import { capabilityReport } from './connectivity.js';
 import { Connections } from './connections.js';
-import { clean, toolPreview, providerProgressText, makeTheme, themeNames, themeLabels, rule, banner as wordmark, playBanner, readLine, pick, spinner, type Command, type PickItem, type ThemeName } from './tui.js';
+import { clean, clip, width, toolPreview, providerProgressText, makeTheme, themeNames, themeLabels, rule, banner as wordmark, playBanner, readLine, pick, spinner, answerStream, toolArgs, type Command, type PickItem, type ThemeName } from './tui.js';
 import { appModels, deviceId, subscriptionBlocked, FileCredentialStore } from './credentials.js';
 import { parseGoal, goalStatus, goalPrompt } from './goal.js';
 import { spawn } from 'node:child_process';
@@ -356,12 +356,18 @@ export async function chat(initialHome: string) {
     notes();
     line('/skill NAME reads instructions. /use NAME TASK requests a skill explicitly. Loaded skills appear in live activity and /actions.');
   };
-    const render: Emit = event => {
-    if (event.type === 'command_start') { panel('Command'); line(Array.isArray(event.command) ? event.command.join(' ') : String(event.command)); console.log(dim(event.cwd)); }
-    else if (event.type === 'command_output') process.stdout.write(cleanText(event.text));
-    else if (event.type === 'command_end') console.log('\n' + dim(event.error ? `Stopped / uncertain: ${event.error}` : `Exit code: ${event.exitCode}`));
-    else if (event.type === 'action' && event.status === 'started') console.log(dim(`\n› ${event.name} ${event.detail}`));
-    else if (event.type === 'action' && event.status !== 'started') console.log(dim(`  ${event.status}: ${event.name}`));
+  let answer = answerStream(theme);
+  const render: Emit = event => {
+    if (event.type === 'text_delta') return answer.text(String(event.text));
+    if (event.type === 'thinking_delta') return answer.thinking(String(event.text));
+    if (event.type === 'text_end') { answer.end(); return; }
+    if (answer.active) answer.end();
+    if (event.type === 'command_start') console.log(theme.second('  ⚡ $ ') + theme.strong(clean(Array.isArray(event.command) ? event.command.join(' ') : String(event.command))) + dim('  ' + tilde(String(event.cwd))));
+    else if (event.type === 'command_output') process.stdout.write(cleanText(event.text).replace(/^(?=.)/gm, dim('    │ ')));
+    else if (event.type === 'command_end') console.log(event.error ? theme.warn(`    ╰ ✗ stopped / uncertain: ${clean(event.error)}`) : event.exitCode === 0 ? theme.ok('    ╰ ✓ exit 0') : theme.err(`    ╰ ✗ exit ${event.exitCode}`));
+    else if (event.type === 'action' && event.status === 'started') console.log('\n' + theme.accent('  ⚙ ') + theme.second(clean(event.name)) + ' ' + dim(toolArgs(String(event.detail || ''), Math.max(20, (process.stdout.columns || 80) - width(String(event.name)) - 8))));
+    else if (event.type === 'action' && event.status === 'completed') console.log(theme.ok('    ✓ done'));
+    else if (event.type === 'action' && event.status !== 'started') console.log(theme.err(`    ✗ ${clean(event.status)}`) + dim(event.detail ? '  ' + clip(clean(event.detail), 100) : ''));
     else if (event.type === 'tool_result' && event.name !== 'bash') {
       const output = event.output as { type: string; text?: string }[] | undefined;
       const text = output?.filter(c => c.type === 'text').map(c => c.text).join('\n');
@@ -384,10 +390,10 @@ export async function chat(initialHome: string) {
     // The spinner owns the last line between events and stays off while a command streams its own output.
     const live: Emit = event => {
       spin.hide();
-      if (event.type === 'command_start') spin.pause();
+      if (event.type === 'command_start' || event.type === 'text_delta' || event.type === 'thinking_delta') spin.pause();
       if (event.type === 'action' && event.status === 'started') doing = cleanText(event.name);
       render(event);
-      if (event.type === 'command_end') spin.resume();
+      if (event.type === 'command_end' || event.type === 'text_end') spin.resume();
     };
     const keypress = (_text: string, key: { name?: string; ctrl?: boolean }) => {
       if (key?.name === 'escape' || (key?.ctrl && key?.name === 'c')) {
@@ -401,11 +407,17 @@ export async function chat(initialHome: string) {
     try {
       if (tty) spin.start(); else console.log(dim('Working… Esc to stop'));
       if (task) { const text = await task(controller.signal); spin.stop(); panel(taskTitle); line(text); return; }
+      answer = answerStream(theme);
+      console.log('\n' + theme.gradient(['◆ ' + manifest.name])[0]);
       const result = await runAgent({ home, prompt, requestId: randomUUID(), resumeOnly, session }, live, undefined, controller.signal, connections);
-      spin.stop(); panel(manifest.name); line(result.summary); console.log(dim(`${result.usage.inputTokens} in · ${result.usage.outputTokens} out · $${result.costUsd.toFixed(4)}`));
+      spin.stop();
+      // Providers that do not stream (or a recovered run) still get the answer, styled the same way.
+      if (!answer.end()) { const once = answerStream(theme); once.text(result.summary); once.end(); }
+      console.log(dim(`  ${result.usage.inputTokens.toLocaleString()} in · ${result.usage.outputTokens.toLocaleString()} out · $${result.costUsd.toFixed(4)} · ${((Date.now() - started) / 1000).toFixed(1)}s`));
       return result;
     } catch (error) {
       spin.stop();
+      answer.end();
       if (controller.signal.aborted && taskTitle === 'Compaction') { line('Compaction stopped.'); }
       else if (controller.signal.aborted) { line('Turn stopped. Use /actions to inspect outcomes; /resume will not restart this cancelled turn.'); }
       else throw error;
