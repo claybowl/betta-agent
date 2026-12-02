@@ -192,15 +192,52 @@ When `resume` or standalone `run` recovers interrupted work, it prints the reque
 
 ### Agent home layout
 
+A home is one directory. `memory/` is the part that matters: it is the agent's identity,
+what it knows about the person it works with, and everything it has learned, all under its
+own Git history.
+
 ```text
-agent.json              name, model, instructions
-settings.json           permissions, working directory, connections, limits
-memory/                 Markdown memory with its own Git history
-memory/skills/          skills, stored with memory
-state/actions.jsonl     tool-call receipts
-state/runtime.sqlite    transcripts and recovery state
-state/owner.sqlite      single-owner lock
+<agent>/home/
+  agent.json                    name, model, instructions
+  settings.json                 permissions, working directory, connections, limits
+  memory/                       Markdown memory, its own Git repository
+    .memfs.config.json          depth and character budgets
+    MEMORY.md                   core routing index, loaded into every turn
+    persona.md                  core identity
+    human.md                    core preferences of the person it works with
+    projects/MEMORY.md          deferred subdirectory index
+    projects/example.md         deferred knowledge, opened only when the agent asks
+    skills/example/SKILL.md     memory skills
+  skills/                       legacy skills, lower precedence than memory/skills/
+  state/
+    runtime.sqlite              transcripts and recovery state
+    recall.sqlite               searchable message receipts
+    owner.sqlite                single-owner lock
+    actions.jsonl               tool-call receipts
+    memory-active.json          most recently activated core revision
+    memory-transaction.json     present only during a recoverable update
+    reflection-proposals.json   pending reflection proposals
+    reflection-consumed.json    messages already used by an applied proposal
+    reflection-settings.json    reflection configuration
+    reflection-worktrees/       isolated proposals retained for inspection
 ```
+
+What makes a `memory/` valid:
+
+- **`MEMORY.md` at the root is required** and must not have frontmatter. Every
+  subdirectory also needs its own `MEMORY.md` index; a deferred file in a directory
+  without one is invalid.
+- **Every other root `.md` file needs YAML frontmatter** with `name` (must match the
+  filename) and a one-line `description`.
+- **`.memfs.config.json` defaults** are `maxDepth: 4`, `maxFileCharacters: 20000`,
+  `maxCoreMemoryCharacters: 24000`. Allowed ranges are 1–12, 100–128000, and
+  100–65536. A home can keep its own stricter or looser values.
+- **The whole home is capped at 4 MB and 1000 files.** Symlinks and submodules are
+  rejected, and a memory commit is refused when it contains a value that looks like a
+  credential. Reference an environment variable instead.
+
+`inspect` does not validate memory; only `compileMemory` does, which is why a home can
+look fine and still fail to start.
 
 App-wide settings live in `~/.donjon/` (`settings.json`, `credentials.json`). Set `DONJON_CONFIG_DIR` to move it.
 
