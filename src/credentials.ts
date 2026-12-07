@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Credential, CredentialInfo, CredentialStore, MutableModels } from '@earendil-works/pi-ai';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { configRoot, atomicJson } from './settings.js';
+import { crowllmProvider } from './crowllm.js';
 
 const file = () => path.join(configRoot(), 'credentials.json');
 let queue: Promise<unknown> = Promise.resolve();
@@ -27,7 +28,11 @@ export class FileCredentialStore implements CredentialStore {
   delete(providerId: string) { return serial(async () => { const all = await load(); if (providerId in all) { delete all[providerId]; await atomicJson(file(), all); } }); }
 }
 /** The runtime catalog wired to stored logins. Use this everywhere instead of bare builtinModels(). */
-export function appModels(): MutableModels { return builtinModels({ credentials: new FileCredentialStore() }); }
+export function appModels(): MutableModels {
+  const models = builtinModels({ credentials: new FileCredentialStore() });
+  models.setProvider(crowllmProvider());
+  return models;
+}
 /** Stable per-install ID some sign-in flows require. Created on first use. */
 export async function deviceId(): Promise<string> {
   const at = path.join(configRoot(), 'device-id');
