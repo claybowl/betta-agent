@@ -70,7 +70,7 @@ test('under Doer the run id becomes the request id, wake context is read, and a 
   const events = [];
   const first = fake([ctx => {
     const seen = JSON.stringify(ctx);
-    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_issue_comment']) assert.match(seen, new RegExp(name));
+    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_issue_comment', 'doer_social_accounts', 'doer_social_request_post', 'doer_social_posts']) assert.match(seen, new RegExp(name));
     // Deciding approvals is the board's job: no such tool exists.
     assert.doesNotMatch(seen, /doer_approval_(approve|reject|decide|request_revision)/);
     assert.match(seen, new RegExp(`Run: ${runId}`)); assert.match(seen, /issue_assigned/); assert.match(seen, new RegExp(issue));
@@ -399,4 +399,23 @@ test('CLI and chat select completed conversations across restarts and isolate ag
   assert.doesNotMatch(model.state.bodies.at(-2), /Only in default session/);
   assert.match(model.state.bodies.at(-1), /Only in default session/);
   assert.doesNotMatch(model.state.bodies.at(-1), /Only in older session/);
+});
+
+test('social tools request posts through the gateway, never with a credential', async t => {
+  const doer = await fakeDoer(t), dir = await home(t), runId = randomUUID(), account = randomUUID();
+  doer.state.runs = [run(runId, 'running')];
+  doer.state.socialAccounts = [{ id: account, platform: 'x', handle: 'donjon', capabilities: ['post'] }];
+  withEnv(t, doer.env);
+  const { models } = fake([
+    toolCall('doer_social_accounts', {}),
+    ctx => { assert.match(JSON.stringify(ctx), /donjon/); return toolCall('doer_social_request_post', { accountId: account, text: `Leaked ${KEY}` }); },
+    ctx => { assert.match(JSON.stringify(ctx), /contains a credential/); return toolCall('doer_social_request_post', { accountId: account, text: 'The Donjon is open.' }); },
+    ctx => { assert.match(JSON.stringify(ctx), /pending_approval/); return toolCall('doer_social_posts', {}); },
+    () => fauxAssistantMessage('Post requested.'),
+  ]);
+  const result = await runAgent({ home: dir, prompt: 'Heartbeat' }, undefined, models);
+  assert.equal(result.summary, 'Post requested.');
+  const posts = sent(doer, 'POST', `/companies/${COMPANY}/social/posts`);
+  assert.equal(posts.length, 1, 'the post carrying a secret never left the process');
+  assert.deepEqual(posts[0].body, { accountId: account, text: 'The Donjon is open.' });
 });

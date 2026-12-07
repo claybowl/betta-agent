@@ -7,7 +7,7 @@ export const OTHER_AGENT = '33333333-3333-4333-8333-333333333333';
 // A fixture value, not a real credential. Long enough for the runtime's redaction rule (12+ characters).
 export const KEY = 'fixture-doer-agent-key-0001';
 export async function fakeDoer(t, state = {}) {
-  Object.assign(state, { runs: [], runDetails: {}, approvals: [], approvalIssues: {}, inbox: [], checkoutConflict: false, costStatus: 201, ...state });
+  Object.assign(state, { runs: [], runDetails: {}, approvals: [], approvalIssues: {}, inbox: [], checkoutConflict: false, costStatus: 201, socialAccounts: [], socialActions: [], ...state });
   const requests = [];
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
@@ -30,6 +30,9 @@ export async function fakeDoer(t, state = {}) {
       if (req.method === 'POST' && m[2] === '/resubmit') { if (approval.status !== 'revision_requested') return send(422, { error: 'Only revision requested approvals can be resubmitted' }); approval.status = 'pending'; if (body.payload) approval.payload = body.payload; return send(200, approval); }
       if (req.method === 'POST' && ['/approve', '/reject', '/request-revision'].includes(m[2])) return send(403, { error: 'Board access required' });
     }
+    if (req.method === 'GET' && route === `${company}/social/accounts`) return send(200, state.socialAccounts);
+    if (req.method === 'POST' && route === `${company}/social/posts`) { const action = { id: randomUUID(), companyId: COMPANY, agentId: AGENT, accountId: body.accountId, kind: 'post', status: 'pending_approval', payload: { text: body.text } }; state.socialActions.push(action); return send(201, action); }
+    if (req.method === 'GET' && route === `${company}/social/actions`) return send(200, state.socialActions);
     if (req.method === 'GET' && route === '/agents/me/inbox-lite') return send(200, state.inbox);
     if ((m = route.match(/^\/issues\/([^/]+)(\/[a-z-]+)?$/))) {
       if (req.method === 'GET' && m[2] === '/heartbeat-context') return send(200, { issue: { id: m[1], title: 'Fixture issue', status: 'todo' } });
