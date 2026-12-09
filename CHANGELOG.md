@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Under Doer, the company's social approver agent (set by the board in Doer) can list the social posts and emails routed to it, approve or reject them with a note, review sampled auto-sent replies, and stop one outlet with a kill switch. Doer enforces who may do this. Post requests can now be replies (`inReplyToId`) with topic `flags` and the `context` they answer.
 - Add CrowLLM as a provider: one key in front of every major vendor at `https://crowllm.com/v1`. Use `crowllm/<model-id>`; save the key with `/login crowllm` or export `CROWLLM_API_KEY`. A fixed baseline shelf populates the picker, and runs refresh the full catalogue — with the gateway's published prices, context and modality facts — from its keyless model and price endpoints.
 - Plain `betta-agents` now opens a new chat with the agent you last chatted with. If there is none, it opens the only known agent or shows a picker (with scripted input it lists the choices instead). The command list moves to `betta-agents --help`, and `betta-agents chat` with no home behaves the same way. `init` records the new home so the picker can offer it.
 
