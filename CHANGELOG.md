@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.7.0 — 2026-11-27
+## 0.7.0 — 2026-12-09
 
+- Agents running under Doer can list the company social accounts they may use, request a post, and check its outcome. Each request becomes a board approval in Doer, and Doer's gateway publishes the approved text; the agent never holds the keys. Text that carries a credential is refused before it leaves the process.
 - Stream interactive replies and render Markdown across wrapped terminal lines. Bracketed multiline paste stays in the editor until submitted.
 - Expose opt-in, memory-backed local agent consultation over MCP.
 - Chat and run show when a provider has been silent for several seconds and when a durable retry has been scheduled.
@@ -14,9 +15,6 @@
 - Add the native Doer worker protocol and agent-scoped work memory.
 - Add opt-in network, browser, and desktop connectivity.
 - Bound stalled requests and make terminal tool output easier to read.
-
-## Unreleased
-
 - Add `network`, `browser` and `desktop` permissions. `network` exposes `http_request` (HTTP(S), headers, body, `bearerEnv` credential references, bounded output, no redirect following) without enabling the shell; `browser` and `desktop` expose `agent_browser` / `agent_desktop`, which run the Vercel CLIs with an argument array and no shell.
 - Every run gets a live host capability report, and the agent can refresh it with the `capabilities` tool. `/tools` shows the same report.
 - `/connections` gets an arrow-key menu, a remote URL shortcut and a "Connect my Chrome with browse" preset.
