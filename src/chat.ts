@@ -90,7 +90,12 @@ export async function chat(initialHome: string) {
     catch (e) { if (abort.signal.aborted) return ''; throw e; }
     finally { history = [...(rl as unknown as { history: string[] }).history]; rl.close(); }
   };
-  const remember = async () => { if (!app.agentHomes.includes(home)) { app.agentHomes.push(home); await saveApp(app); } };
+  // Known homes feed /agents; lastHome is what a bare `betta-agents` reopens next time.
+  const remember = async () => {
+    if (app.agentHomes.includes(home) && app.lastHome === home) return;
+    if (!app.agentHomes.includes(home)) app.agentHomes.push(home);
+    app.lastHome = home; await saveApp(app);
+  };
   const save = async () => { await saveSettings(home, settings); await connections.close(); };
   const status = () => console.log(`${theme.strong('◆ ' + manifest.name)}  ${theme.second(manifest.model)}\n${dim('  ' + tilde(settings.cwd || home))}`);
   const banner = async (animate = false) => {

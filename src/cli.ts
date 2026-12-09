@@ -9,8 +9,10 @@ import { providerProgressText } from "./tui.js";
 import { initHome, readManifest, exportHome } from "./home.js";
 import { listSessions, recoveryStatus, runAgent, type RunInput } from "./harness.js";
 import { doerConfig } from "./doer.js";
+import { launchHome, rememberAgent } from "./launch.js";
 const [command, homeArg, ...args] = process.argv.slice(2);
 const reflectionUsage = "reflect HOME [--apply [ID] | --status | --list | --preview ID | --discard ID | --retry ID]";
+const usage = `DIS Betta Agent Harness\n\n(no command)   open a new chat with your last agent, or pick one\n--help         show this list\n\ninit HOME NAME PROVIDER/MODEL\nchat [HOME]\nrun HOME PROMPT [REQUEST_ID] [--session ID]\nmcp ALIAS=/absolute/agent/home [...]\nsessions HOME\nrecovery-status HOME [--verbose]\nresume HOME\ninspect HOME\nexport HOME DESTINATION [--continuation] [--history]\nmemory HOME COMMAND [ARGS]\n${reflectionUsage}\nmemory-import BUNDLE NEW_HOME NAME PROVIDER/MODEL\n\nSet provider API keys in your environment. Agent files contain no credentials.\nUse /settings and /permissions in chat to configure tools, connections, and runtime.`;
 function reflectionSignal() {
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort());
@@ -43,8 +45,14 @@ async function main() {
     await runAgent(input, event => process.stdout.write(JSON.stringify(event) + "\n"), undefined, controller.signal);
     return;
   }
+  // A bare command (or `chat` without a home) opens a new chat with the last agent, or a picker.
+  if (!command || (command === "chat" && !homeArg)) {
+    const home = await launchHome();
+    if (home) await chat(home);
+    return;
+  }
   if (!homeArg || !["init", "chat", "run", "sessions", "recovery-status", "resume", "export", "inspect", "memory", "reflect", "memory-import"].includes(command || "")) {
-    console.log(`DIS Betta Agent Harness\n\ninit HOME NAME PROVIDER/MODEL\nchat HOME\nrun HOME PROMPT [REQUEST_ID] [--session ID]\nmcp ALIAS=/absolute/agent/home [...]\nsessions HOME\nrecovery-status HOME [--verbose]\nresume HOME\ninspect HOME\nexport HOME DESTINATION [--continuation] [--history]\nmemory HOME COMMAND [ARGS]\n${reflectionUsage}\nmemory-import BUNDLE NEW_HOME NAME PROVIDER/MODEL\n\nSet provider API keys in your environment. Agent files contain no credentials.\nUse /settings and /permissions in chat to configure tools, connections, and runtime.`);
+    console.log(usage);
     return;
   }
   const home = path.resolve(homeArg);
@@ -102,6 +110,7 @@ async function main() {
   } else if (command === "init") {
     if (!args[0] || !args[1]) throw new Error("init requires a name and provider/model");
     console.log(JSON.stringify(await initHome(home, args[0], args[1]), null, 2));
+    await rememberAgent(home);
   } else if (command === "export") {
     if (!args[0]) throw new Error("export requires a destination");
     await exportHome(home, args[0], args.includes("--continuation"), args.includes("--history"));

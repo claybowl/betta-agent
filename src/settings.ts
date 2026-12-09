@@ -16,7 +16,8 @@ export interface AgentSettings {
 }
 /** Tool rounds per request. 50 was the old default and cut off ordinary multi-file work; saved 50s move up once on read. */
 export const DEFAULT_MAX_TURNS = 150;
-export interface AppSettings { version: 1; theme: 'magic' | 'purple' | 'plain'; banner: boolean; agentHomes: string[]; look?: 2 }
+/** lastHome is the agent the last chat ended on; a bare `betta-agents` reopens it. */
+export interface AppSettings { version: 1; theme: 'magic' | 'purple' | 'plain'; banner: boolean; agentHomes: string[]; look?: 2; lastHome?: string }
 export const configRoot = () => process.env.DONJON_CONFIG_DIR || path.join(os.homedir(), '.donjon');
 async function json(file: string): Promise<any> {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -78,15 +79,15 @@ export async function saveSettings(home: string, settings: AgentSettings) {
 }
 export async function readApp(): Promise<AppSettings> {
   const s = await json(path.join(configRoot(), 'settings.json')) ?? { version: 1, theme: 'magic', banner: true, agentHomes: [], look: 2 };
-  if (s.version !== 1 || !['magic','purple','plain'].includes(s.theme) || typeof s.banner !== 'boolean' || !Array.isArray(s.agentHomes) || s.agentHomes.some((h: unknown) => typeof h !== 'string') || (s.look !== undefined && s.look !== 2)) throw new Error('Invalid application settings');
+  if (s.version !== 1 || !['magic','purple','plain'].includes(s.theme) || typeof s.banner !== 'boolean' || !Array.isArray(s.agentHomes) || s.agentHomes.some((h: unknown) => typeof h !== 'string') || (s.look !== undefined && s.look !== 2) || (s.lastHome !== undefined && typeof s.lastHome !== 'string')) throw new Error('Invalid application settings');
   // Settings saved before the Magic City look carried the old default; move them over once. /theme purple restores it.
   if (s.look !== 2) { if (s.theme === 'purple') s.theme = 'magic'; s.look = 2; }
   return s;
 }
 export async function saveApp(app: AppSettings) { await atomicJson(path.join(configRoot(), 'settings.json'), app); }
-export async function listAgents(current: string, app: AppSettings) {
-  const roots = new Set([path.dirname(current), path.join(configRoot(), 'agents')]);
-  const homes = new Set([current, ...app.agentHomes]);
+export async function listAgents(current: string | undefined, app: Pick<AppSettings, 'agentHomes'>) {
+  const roots = new Set([...(current ? [path.dirname(current)] : []), path.join(configRoot(), 'agents')]);
+  const homes = new Set([...(current ? [current] : []), ...app.agentHomes]);
   for (const root of roots) {
     try { for (const d of await fs.readdir(root, { withFileTypes: true })) if (d.isDirectory()) homes.add(path.join(root, d.name)); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
