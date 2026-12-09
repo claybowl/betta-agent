@@ -54,6 +54,8 @@ No local model? Use any provider instead, for example `openrouter/anthropic/clau
 
 Type a message to give the agent work. Type `/` to open the command palette.
 
+After that, plain `betta-agents` opens a new chat with the last agent you used. If that agent is gone it lets you pick one, and `betta-agents --help` lists every command.
+
 ## Models and logins
 
 **`/model`** opens a searchable list of every model the runtime knows. Type to filter (`nvidia`, `free`, `glm`…), arrow keys to move, Enter to pick.
@@ -174,6 +176,8 @@ Read this before turning on the shell.
 
 ```text
 betta-agents init HOME NAME PROVIDER/MODEL     create an agent
+betta-agents                                   new chat with the last agent, or pick one
+betta-agents --help                            list the commands
 betta-agents chat HOME                         interactive terminal
 betta-agents run HOME PROMPT [REQUEST_ID]      one headless turn
 betta-agents recovery-status HOME [--verbose]  show the interrupted request ID

@@ -5,7 +5,9 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const root = process.cwd();
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'donjon-package-'));
-const run = (command, args, cwd=temp) => execFileSync(command, args, {cwd, encoding:'utf8', stdio:['ignore','pipe','pipe']});
+// The CLI remembers agent homes in its config directory; keep the smoke test's out of the real one.
+const env = {...process.env, DONJON_CONFIG_DIR: path.join(temp,'config')};
+const run = (command, args, cwd=temp) => execFileSync(command, args, {cwd, env, encoding:'utf8', stdio:['ignore','pipe','pipe']});
 try {
   const packed = JSON.parse(run('npm', ['pack','--ignore-scripts','--json','--pack-destination',temp], root))[0];
   for (const file of packed.files) assert.match(file.path, /^(skills\/[^/]+\/SKILL\.md|dist\/[^/]+\.(js|js\.map|d\.ts)|README\.md|DOER\.md|MEMORY\.md|CHANGELOG\.md|LICENSE|package\.json|npm-shrinkwrap\.json)$/);
