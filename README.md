@@ -70,6 +70,8 @@ Model names are `provider/model-id`. Some providers namespace their own IDs, so 
 
 **`/login`** saves a provider API key once, so you don't have to export it in every shell. Keys are typed hidden and stored in `~/.donjon/credentials.json`, readable only by you. Environment variables such as `OPENAI_API_KEY` or `NVIDIA_API_KEY` keep working and need no login. `/logout` removes a saved login.
 
+**CrowLLM.** A hosted gateway in front of every major vendor: one key, `https://crowllm.com/v1`, per-token billing. Pick a model as `crowllm/<model-id>`, save the key with `/login crowllm`, or export `CROWLLM_API_KEY`. The picker carries a baseline shelf; runs refresh the rest of the catalogue, with the gateway's published prices and context facts, from CrowLLM itself.
+
 **Subscriptions.** `/login openai` offers *Sign in with ChatGPT*, which uses your ChatGPT plan's allowance instead of API billing. Claude Pro/Max sign-in is not offered: Anthropic's terms reserve it for Claude Code and claude.ai. Use an Anthropic API key instead.
 
 **Local models.** Ollama is used at `http://localhost:11434/v1` by default; set `OLLAMA_BASE_URL` to point elsewhere.

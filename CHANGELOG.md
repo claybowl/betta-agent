@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add CrowLLM as a provider: one key in front of every major vendor at `https://crowllm.com/v1`. Use `crowllm/<model-id>`; save the key with `/login crowllm` or export `CROWLLM_API_KEY`. A fixed baseline shelf populates the picker, and runs refresh the full catalogue — with the gateway's published prices, context and modality facts — from its keyless model and price endpoints.
+
 ## 0.7.0 — 2026-12-09
 
 - Agents running under Doer can list the company social accounts they may use, request a post, and check its outcome. Each request becomes a board approval in Doer, and Doer's gateway publishes the approved text; the agent never holds the keys. Text that carries a credential is refused before it leaves the process.

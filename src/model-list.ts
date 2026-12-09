@@ -23,7 +23,7 @@ interface Endpoint { url: string; headers: Record<string, string> }
 // Copied from the runtime's key discovery (it does not export the table). Providers that use ambient credentials
 // (AWS, Google ADC) have no entry.
 const keyVars: Record<string, string> = {
-  anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', azure: 'AZURE_OPENAI_API_KEY', nvidia: 'NVIDIA_API_KEY', deepseek: 'DEEPSEEK_API_KEY',
+  crowllm: 'CROWLLM_API_KEY', anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', azure: 'AZURE_OPENAI_API_KEY', nvidia: 'NVIDIA_API_KEY', deepseek: 'DEEPSEEK_API_KEY',
   google: 'GEMINI_API_KEY', 'google-vertex': 'GOOGLE_CLOUD_API_KEY', groq: 'GROQ_API_KEY', cerebras: 'CEREBRAS_API_KEY', xai: 'XAI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY', 'vercel-ai-gateway': 'AI_GATEWAY_API_KEY', zai: 'ZAI_API_KEY', 'zai-coding-cn': 'ZAI_CODING_CN_API_KEY',
   mistral: 'MISTRAL_API_KEY', minimax: 'MINIMAX_API_KEY', 'minimax-cn': 'MINIMAX_CN_API_KEY', moonshotai: 'MOONSHOT_API_KEY', 'moonshotai-cn': 'MOONSHOT_API_KEY',
@@ -36,7 +36,7 @@ export const keyEnvVar = (provider: string): string | undefined => keyVars[provi
 
 // Providers the maintainer reaches for first; they lead the list when several have no key set. Everything else is alphabetical.
 const favorites = ['opencode', 'opencode-go', 'zai', 'openrouter', 'nvidia', 'anthropic', 'openai'];
-const liveProviders = new Set(['anthropic', 'openai', 'openrouter', 'google', 'groq', 'xai', 'mistral', 'deepseek', 'cerebras', 'together', 'fireworks']);
+const liveProviders = new Set(['crowllm', 'anthropic', 'openai', 'openrouter', 'google', 'groq', 'xai', 'mistral', 'deepseek', 'cerebras', 'together', 'fireworks']);
 const notChat = /embed|tts|whisper|dall-e|image|audio|moderation|realtime|transcri|rerank|sora|veo|imagen|guard/i;
 export function liveEndpoint(provider: string, api: string, baseUrl: string, key: string): Endpoint | undefined {
   if (!liveProviders.has(provider) || !key) return undefined;
