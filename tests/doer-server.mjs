@@ -28,11 +28,27 @@ export async function fakeDoer(t, state = {}) {
       if (req.method === 'GET' && m[2] === '/issues') return send(200, state.approvalIssues[approval.id] || []);
       if (req.method === 'POST' && m[2] === '/comments') return send(201, { id: randomUUID(), approvalId: approval.id, body: body.body });
       if (req.method === 'POST' && m[2] === '/resubmit') { if (approval.status !== 'revision_requested') return send(422, { error: 'Only revision requested approvals can be resubmitted' }); approval.status = 'pending'; if (body.payload) approval.payload = body.payload; return send(200, approval); }
+      // Like Doer: only the company's social approver may decide, and only social_post approvals routed to it that it didn't request.
+      if (req.method === 'POST' && ['/approve', '/reject'].includes(m[2]) && state.socialApprover === AGENT && approval.type === 'social_post'
+        && approval.payload?.route === 'approver' && approval.requestedByAgentId !== AGENT) {
+        if (approval.status !== 'pending') return send(422, { error: 'Only pending approvals can be decided' });
+        Object.assign(approval, { status: m[2] === '/approve' ? 'approved' : 'rejected', decisionNote: body.decisionNote, decidedByAgentId: AGENT }); return send(200, approval);
+      }
       if (req.method === 'POST' && ['/approve', '/reject', '/request-revision'].includes(m[2])) return send(403, { error: 'Board access required' });
     }
     if (req.method === 'GET' && route === `${company}/social/accounts`) return send(200, state.socialAccounts);
-    if (req.method === 'POST' && route === `${company}/social/posts`) { const action = { id: randomUUID(), companyId: COMPANY, agentId: AGENT, accountId: body.accountId, kind: 'post', status: 'pending_approval', payload: { text: body.text } }; state.socialActions.push(action); return send(201, action); }
+    if (req.method === 'POST' && route === `${company}/social/posts`) { const action = { id: randomUUID(), companyId: COMPANY, agentId: AGENT, accountId: body.accountId, kind: 'post', status: 'pending_approval', payload: { text: body.text, ...(body.inReplyToId ? { inReplyToId: body.inReplyToId } : {}) } }; state.socialActions.push(action); return send(201, action); }
     if (req.method === 'GET' && route === `${company}/social/actions`) return send(200, state.socialActions);
+    if (req.method === 'GET' && route === `${company}/social/policy`) return send(200, { companyId: COMPANY, approverAgentId: state.socialApprover ?? null, configured: true });
+    const approverOnly = () => { if (state.socialApprover === AGENT) return false; send(403, { error: 'Board or the social approver agent only' }); return true; };
+    if (req.method === 'GET' && route === `${company}/social/review-queue`) { if (approverOnly()) return; return send(200, state.socialActions.filter(a => a.sampled && !a.reviewedAt)); }
+    if ((m = route.match(/^\/social\/actions\/([^/]+)\/review$/)) && req.method === 'POST') {
+      if (approverOnly()) return; const action = state.socialActions.find(a => a.id === m[1]); if (!action) return send(404, { error: 'Social action not found' });
+      Object.assign(action, { reviewVerdict: body.verdict, reviewNote: body.note ?? null, reviewedAt: new Date().toISOString() }); return send(200, action);
+    }
+    if ((m = route.match(/^\/social\/accounts\/([^/]+)\/kill$/)) && req.method === 'POST') {
+      if (approverOnly()) return; state.killed = { accountId: m[1], reason: body.reason }; return send(200, { accountId: m[1], status: 'disabled', rejectedApprovals: 0 });
+    }
     if (req.method === 'GET' && route === '/agents/me/inbox-lite') return send(200, state.inbox);
     if ((m = route.match(/^\/issues\/([^/]+)(\/[a-z-]+)?$/))) {
       if (req.method === 'GET' && m[2] === '/heartbeat-context') return send(200, { issue: { id: m[1], title: 'Fixture issue', status: 'todo' } });

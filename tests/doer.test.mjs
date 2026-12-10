@@ -70,7 +70,7 @@ test('under Doer the run id becomes the request id, wake context is read, and a 
   const events = [];
   const first = fake([ctx => {
     const seen = JSON.stringify(ctx);
-    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_issue_comment', 'doer_social_accounts', 'doer_social_request_post', 'doer_social_posts']) assert.match(seen, new RegExp(name));
+    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_issue_comment', 'doer_social_accounts', 'doer_social_request_post', 'doer_social_posts', 'doer_social_policy', 'doer_social_pending', 'doer_social_decide', 'doer_social_review_queue', 'doer_social_review', 'doer_social_kill']) assert.match(seen, new RegExp(name));
     // Deciding approvals is the board's job: no such tool exists.
     assert.doesNotMatch(seen, /doer_approval_(approve|reject|decide|request_revision)/);
     assert.match(seen, new RegExp(`Run: ${runId}`)); assert.match(seen, /issue_assigned/); assert.match(seen, new RegExp(issue));
@@ -418,4 +418,48 @@ test('social tools request posts through the gateway, never with a credential', 
   const posts = sent(doer, 'POST', `/companies/${COMPANY}/social/posts`);
   assert.equal(posts.length, 1, 'the post carrying a secret never left the process');
   assert.deepEqual(posts[0].body, { accountId: account, text: 'The Donjon is open.' });
+});
+
+test('the social approver decides routed social approvals, reviews samples and can pull the kill switch', async t => {
+  const doer = await fakeDoer(t), dir = await home(t), runId = randomUUID(), account = randomUUID();
+  const routed = randomUUID(), boardOnly = randomUUID(), own = randomUUID(), sample = randomUUID();
+  doer.state.runs = [run(runId, 'running')];
+  doer.state.runDetails[runId] = { ...run(runId, 'running'), contextSnapshot: { wakeReason: 'social_approval_requested', approvalId: routed } };
+  doer.state.socialApprover = AGENT;
+  const social = { companyId: COMPANY, type: 'social_post', status: 'pending' };
+  doer.state.approvals = [
+    { ...social, id: routed, requestedByAgentId: OTHER_AGENT, payload: { text: 'New video is up', route: 'approver' } },
+    { ...social, id: boardOnly, requestedByAgentId: OTHER_AGENT, payload: { text: 'Board item', route: 'board' } },
+    { ...social, id: own, requestedByAgentId: AGENT, payload: { text: 'Mine', route: 'board' } },
+  ];
+  doer.state.socialActions = [{ id: sample, companyId: COMPANY, agentId: OTHER_AGENT, status: 'published', route: 'auto', sampled: true, payload: { text: 'Thanks!' } }];
+  withEnv(t, doer.env);
+  const { models } = fake([
+    ctx => { const seen = JSON.stringify(ctx); assert.match(seen, new RegExp(`routed social approval ${routed}`)); assert.match(seen, /New video is up/); return toolCall('doer_social_pending', {}); },
+    ctx => { const seen = JSON.stringify(ctx); assert.match(seen, new RegExp(routed)); assert.doesNotMatch(seen, new RegExp(`${boardOnly}|${own}`)); return toolCall('doer_social_decide', { id: routed, decision: 'approve', note: 'On brand.' }); },
+    ctx => { assert.match(JSON.stringify(ctx), /decidedByAgentId/); return toolCall('doer_social_decide', { id: boardOnly, decision: 'approve', note: 'Trying anyway.' }); },
+    ctx => { assert.match(JSON.stringify(ctx), /not permitted for an agent/); return toolCall('doer_social_review_queue', {}); },
+    ctx => { assert.match(JSON.stringify(ctx), new RegExp(sample)); return toolCall('doer_social_review', { id: sample, verdict: 'flag', note: 'Too casual.' }); },
+    () => toolCall('doer_social_kill', { accountId: account, reason: 'Bad replies going out' }),
+    () => fauxAssistantMessage('Decided.'),
+  ]);
+  const result = await runAgent({ home: dir, prompt: 'Heartbeat' }, undefined, models);
+  assert.equal(result.summary, 'Decided.');
+  assert.deepEqual(sent(doer, 'POST', `/approvals/${routed}/approve`)[0].body, { decisionNote: 'On brand.' });
+  assert.equal(doer.state.approvals.find(a => a.id === boardOnly).status, 'pending');
+  assert.equal(doer.state.socialActions[0].reviewVerdict, 'flag');
+  assert.deepEqual(doer.state.killed, { accountId: account, reason: 'Bad replies going out' });
+});
+
+test('replies carry the post id, flags and context to the gateway', async t => {
+  const doer = await fakeDoer(t), dir = await home(t), runId = randomUUID(), account = randomUUID();
+  doer.state.runs = [run(runId, 'running')];
+  withEnv(t, doer.env);
+  const { models } = fake([
+    toolCall('doer_social_request_post', { accountId: account, text: 'Happy to help, DM us.', inReplyToId: '1800000000000000001', context: 'How much is it?', flags: ['pricing'] }),
+    () => fauxAssistantMessage('Reply requested.'),
+  ]);
+  await runAgent({ home: dir, prompt: 'Heartbeat' }, undefined, models);
+  assert.deepEqual(sent(doer, 'POST', `/companies/${COMPANY}/social/posts`)[0].body,
+    { accountId: account, text: 'Happy to help, DM us.', inReplyToId: '1800000000000000001', context: 'How much is it?', flags: ['pricing'] });
 });
