@@ -18,7 +18,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { createModels, createProvider, type Models } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type Models, type ProviderHeaders, type ProviderStreams } from "@earendil-works/pi-ai";
 import { appModels } from "./credentials.js";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { Type } from "typebox";
@@ -47,7 +47,57 @@ export interface RunResult {
 }
 export type Emit = (event: Record<string, unknown>) => void;
 
-export async function makeModels(model: string, baseUrl?: string): Promise<Models> {
+const OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
+
+/**
+ * The bundled pi-ai catalog can lag the OpenCode Go shelf. When it does,
+ * discover the shelf from the gateway's own /models endpoint and register
+ * the provider directly, session header included.
+ */
+async function openCodeGoProvider(session: string) {
+  const key = process.env.OPENCODE_API_KEY || "";
+  const response = await fetch(`${OPENCODE_GO_BASE_URL}/models`, {
+    headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "x-opencode-session": session },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`OpenCode Go model discovery failed: ${response.status}`);
+  const body: unknown = await response.json();
+  const entries = (Array.isArray(body) ? body : (body as { data?: unknown })?.data) as Array<Record<string, unknown>> | undefined;
+  if (!Array.isArray(entries) || entries.length === 0) throw new Error("OpenCode Go model discovery returned no models");
+  const asNumber = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const shelf = entries.filter((entry) => typeof entry.id === "string" && (entry.type === undefined || entry.type === "chat"));
+  if (shelf.length === 0) throw new Error("OpenCode Go model discovery returned no chat models");
+  const baseApi = openAICompletionsApi();
+  const withSession = (options?: { headers?: ProviderHeaders }) =>
+    ({ ...(options ?? {}), headers: { ...(options?.headers ?? {}), "x-opencode-session": session } }) as never;
+  const api = {
+    stream: (model: any, context: any, options?: any) => baseApi.stream(model, context, withSession(options)),
+    streamSimple: (model: any, context: any, options?: any) => baseApi.streamSimple(model, context, withSession(options)),
+    ...(baseApi.fetchDeferred ? { fetchDeferred: (model: any, handle: any, options?: any) => baseApi.fetchDeferred!(model, handle, withSession(options)) } : {}),
+    ...(baseApi.cancelDeferred ? { cancelDeferred: (model: any, handle: any, options?: any) => baseApi.cancelDeferred!(model, handle, withSession(options)) } : {}),
+  } as ProviderStreams;
+  return createProvider({
+    id: "opencode-go", name: "OpenCode Go", baseUrl: OPENCODE_GO_BASE_URL,
+    auth: { apiKey: { name: "OpenCode API key", resolve: async () => ({ auth: { apiKey: process.env.OPENCODE_API_KEY || "" } }) } },
+    models: shelf.map((entry) => {
+      const limit = entry.limit as Record<string, unknown> | undefined;
+      const cost = entry.cost as Record<string, unknown> | undefined;
+      const inputs = (entry.modalities as { input?: unknown } | undefined)?.input;
+      const hasImage = Array.isArray(inputs) && inputs.some((modality) => String(modality).startsWith("image/"));
+      return {
+        id: String(entry.id), name: typeof entry.name === "string" && entry.name ? entry.name : String(entry.id),
+        api: "openai-completions", provider: "opencode-go", baseUrl: OPENCODE_GO_BASE_URL, reasoning: false,
+        input: hasImage ? ["text", "image"] : ["text"],
+        contextWindow: asNumber(limit?.context) ?? 131072, maxTokens: asNumber(limit?.output) ?? 32768,
+        cost: { input: asNumber(cost?.input) ?? 0, output: asNumber(cost?.output) ?? 0, cacheRead: asNumber(cost?.cache_read) ?? 0, cacheWrite: 0 },
+      };
+    }),
+    api,
+  });
+}
+
+export async function makeModels(model: string, baseUrl?: string, sessionKey?: string): Promise<Models> {
   const models = appModels();
   const slash = model.indexOf("/");
   const provider = model.slice(0, slash), id = model.slice(slash + 1);
@@ -60,6 +110,12 @@ export async function makeModels(model: string, baseUrl?: string): Promise<Model
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }], api: openAICompletionsApi() }));
   } else if (baseUrl) throw new Error("Custom baseUrl currently supported only for Ollama");
   await models.refresh({ providers: [provider] });
+  if (provider === "opencode-go") {
+    // The OpenCode Go gateway refuses requests without a session header
+    // ("MissingSessionID"); route every request through this run's session.
+    const session = sessionKey || process.env.OPENCODE_SESSION_ID || randomUUID();
+    models.setProvider(await openCodeGoProvider(session));
+  }
   if (!models.getModel(provider, id)) throw new Error(`Unknown model: ${model}`);
   return models;
 }
@@ -353,7 +409,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}, suppliedM
     selectedModel = selected;
     const split = selected.indexOf("/");
     if (split < 1) throw new Error("Model must be provider/model-id");
-    const models = suppliedModels || await makeModels(selected, input.baseUrl);
+    const models = suppliedModels || await makeModels(selected, input.baseUrl, input.sessionKey);
     const model = models.getModel(selected.slice(0, split), selected.slice(split + 1));
     // Fifteen percent is a preferred allocation, not a reason to lose an agent
     // when switching models. Allow larger core memory within a bounded share.
