@@ -141,6 +141,14 @@ export async function cancelledRunFor(client: DoerClient, startup: DoerStartup, 
 }
 
 const bounded = (value: unknown, limit: number) => { const s = JSON.stringify(value) ?? "null"; return s.length > limit ? s.slice(0, limit) + "…(truncated)" : s; };
+/** The persisted row, not the write's 200: identity, status and updatedAt are quoted from a fresh read. */
+const persistedRow = (kind: "project" | "goal", row: Json) => ({
+  kind,
+  id: row.id,
+  name: row.name ?? row.title ?? null,
+  status: row.status,
+  updatedAt: row.updatedAt ?? null,
+});
 
 /** Read what this wake needs from Doer: the approval that triggered it, and this agent's rejected or returned requests. */
 export async function doerBriefing(client: DoerClient, startup: DoerStartup, emit: Emit): Promise<string> {
@@ -309,6 +317,22 @@ export function doerExtension(client: DoerClient, briefing: string) {
       execute: args => result(async () => { const { id: issue, ...fields } = args; noSecrets(fields);
         if (!Object.keys(fields).length) throw new DoerError("Nothing to update");
         return client.request("PATCH", `/issues/${seg(issue)}`, fields); }) }),
+    defineTool({ name: "doer_project_update", replay: "unsafe", outputLimits: limits,
+      description: "Update a Doer project you are responsible for: status (backlog, planned, in_progress, completed, cancelled), name, description or goalIds. Mark a project completed only when every linked goal is achieved, and quote the persisted status. Returns the row read back after the write.",
+      parameters: Type.Object({ id: Id, status: Type.Optional(Type.String({ maxLength: 32 })), name: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+        description: Type.Optional(Type.String({ maxLength: 20_000 })), goalIds: Type.Optional(Type.Array(Id, { maxItems: 50 })) }),
+      execute: args => result(async () => { const { id: project, ...fields } = args; noSecrets(fields);
+        if (!Object.keys(fields).length) throw new DoerError("Nothing to update");
+        await client.request("PATCH", `/projects/${seg(project)}`, fields);
+        return persistedRow("project", await client.request<Json>("GET", `/projects/${seg(project)}`)); }) }),
+    defineTool({ name: "doer_goal_update", replay: "unsafe", outputLimits: limits,
+      description: "Update a Doer goal you are responsible for: status (planned, active, achieved, cancelled), title, description or successCriteria. Mark a goal achieved only with evidence, and quote the persisted status. Returns the row read back after the write.",
+      parameters: Type.Object({ id: Id, status: Type.Optional(Type.String({ maxLength: 32 })), title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+        description: Type.Optional(Type.String({ maxLength: 20_000 })), successCriteria: Type.Optional(Type.String({ maxLength: 20_000 })) }),
+      execute: args => result(async () => { const { id: goal, ...fields } = args; noSecrets(fields);
+        if (!Object.keys(fields).length) throw new DoerError("Nothing to update");
+        await client.request("PATCH", `/goals/${seg(goal)}`, fields);
+        return persistedRow("goal", await client.request<Json>("GET", `/goals/${seg(goal)}`)); }) }),
     defineTool({ name: "doer_issue_comment", replay: "unsafe", outputLimits: limits, description: "Add a comment to an issue without changing its status.",
       parameters: Type.Object({ id: Id, body: Type.String({ minLength: 1, maxLength: 20_000 }) }),
       execute: args => result(async () => { noSecrets(args.body); return client.request("POST", `/issues/${seg(args.id)}/comments`, { body: args.body }); }) }),

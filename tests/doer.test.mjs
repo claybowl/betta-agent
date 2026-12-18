@@ -70,7 +70,7 @@ test('under Doer the run id becomes the request id, wake context is read, and a 
   const events = [];
   const first = fake([ctx => {
     const seen = JSON.stringify(ctx);
-    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_issue_comment', 'doer_social_accounts', 'doer_social_request_post', 'doer_social_posts', 'doer_social_policy', 'doer_social_pending', 'doer_social_decide', 'doer_social_review_queue', 'doer_social_review', 'doer_social_kill']) assert.match(seen, new RegExp(name));
+    for (const name of ['doer_approval_request', 'doer_approval_read', 'doer_approval_issues', 'doer_approval_comment', 'doer_approval_resubmit', 'doer_approvals_mine', 'doer_inbox', 'doer_issue_read', 'doer_issue_comments', 'doer_issue_checkout', 'doer_issue_update', 'doer_project_update', 'doer_goal_update', 'doer_issue_comment', 'doer_social_accounts', 'doer_social_request_post', 'doer_social_posts', 'doer_social_policy', 'doer_social_pending', 'doer_social_decide', 'doer_social_review_queue', 'doer_social_review', 'doer_social_kill']) assert.match(seen, new RegExp(name));
     // Deciding approvals is the board's job: no such tool exists.
     assert.doesNotMatch(seen, /doer_approval_(approve|reject|decide|request_revision)/);
     assert.match(seen, new RegExp(`Run: ${runId}`)); assert.match(seen, /issue_assigned/); assert.match(seen, new RegExp(issue));
@@ -241,6 +241,26 @@ test('work tools read the inbox and update issues the way Doer\'s skill describe
   assert.deepEqual(sent(doer, 'GET', `/issues/${issue}/comments`)[0].query, { order: 'asc', after: 'c0' });
   assert.equal(sent(doer, 'POST', `/issues/${issue}/comments`)[0].body.body, 'Working on it.');
   assert.deepEqual(sent(doer, 'PATCH', `/issues/${issue}`)[0].body, { status: 'done', comment: 'Finished.', deliverableExemption: 'No file output.' });
+});
+
+test('project and goal tools write, then quote the row read back from Doer', async t => {
+  const doer = await fakeDoer(t), dir = await home(t), runId = randomUUID(), project = randomUUID(), goal = randomUUID();
+  doer.state.runs = [run(runId, 'running')];
+  doer.state.projects = [{ id: project, companyId: COMPANY, name: 'Goal 1', status: 'in_progress', updatedAt: '2026-12-17T00:00:00.000Z' }];
+  doer.state.goals = [{ id: goal, companyId: COMPANY, title: 'Ship it', status: 'active', updatedAt: '2026-12-17T00:00:00.000Z' }];
+  withEnv(t, doer.env);
+  const { models } = fake([
+    toolCall('doer_project_update', { id: project, status: 'completed' }),
+    ctx => { assert.match(JSON.stringify(ctx), /"status":"completed"/); return toolCall('doer_goal_update', { id: goal, status: 'achieved' }); },
+    ctx => { assert.match(JSON.stringify(ctx), /"status":"achieved"/); return fauxAssistantMessage('Closed.'); },
+  ]);
+  assert.equal((await runAgent({ home: dir, prompt: 'Heartbeat' }, undefined, models)).summary, 'Closed.');
+  const projectPatch = sent(doer, 'PATCH', `/projects/${project}`)[0];
+  assert.deepEqual(projectPatch.body, { status: 'completed' });
+  assert.equal(projectPatch.headers['x-doer-run-id'], runId);
+  assert.equal(sent(doer, 'GET', `/projects/${project}`).length, 1);
+  assert.deepEqual(sent(doer, 'PATCH', `/goals/${goal}`)[0].body, { status: 'achieved' });
+  assert.equal(sent(doer, 'GET', `/goals/${goal}`).length, 1);
 });
 
 test('real usage is reported to Doer for this agent, and a failed report never fails the run', async t => {

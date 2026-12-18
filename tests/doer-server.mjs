@@ -7,7 +7,7 @@ export const OTHER_AGENT = '33333333-3333-4333-8333-333333333333';
 // A fixture value, not a real credential. Long enough for the runtime's redaction rule (12+ characters).
 export const KEY = 'fixture-doer-agent-key-0001';
 export async function fakeDoer(t, state = {}) {
-  Object.assign(state, { runs: [], runDetails: {}, approvals: [], approvalIssues: {}, inbox: [], checkoutConflict: false, costStatus: 201, socialAccounts: [], socialActions: [], ...state });
+  Object.assign(state, { runs: [], runDetails: {}, approvals: [], approvalIssues: {}, inbox: [], checkoutConflict: false, costStatus: 201, socialAccounts: [], socialActions: [], projects: [], goals: [], ...state });
   const requests = [];
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
@@ -56,6 +56,18 @@ export async function fakeDoer(t, state = {}) {
       if (req.method === 'POST' && m[2] === '/checkout') return state.checkoutConflict ? send(409, { error: 'Issue is checked out by another agent' }) : send(200, { id: m[1], status: 'in_progress', assigneeAgentId: body.agentId });
       if (req.method === 'PATCH' && !m[2]) return send(200, { id: m[1], ...body });
       if (req.method === 'POST' && m[2] === '/comments') return send(201, { id: randomUUID(), body: body.body });
+    }
+    if ((m = route.match(/^\/projects\/([^/]+)$/))) {
+      const project = state.projects.find(p => p.id === m[1]);
+      if (!project) return send(404, { error: 'Project not found' });
+      if (req.method === 'PATCH') Object.assign(project, body, { updatedAt: new Date().toISOString() });
+      return send(200, project);
+    }
+    if ((m = route.match(/^\/goals\/([^/]+)$/))) {
+      const goal = state.goals.find(g => g.id === m[1]);
+      if (!goal) return send(404, { error: 'Goal not found' });
+      if (req.method === 'PATCH') Object.assign(goal, body, { updatedAt: new Date().toISOString() });
+      return send(200, goal);
     }
     if (req.method === 'POST' && route === `${company}/cost-events`) return state.costStatus === 201 ? send(201, { id: randomUUID(), ...body }) : send(state.costStatus, { error: 'Cost service unavailable' });
     return send(404, { error: 'Not found' });
