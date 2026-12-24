@@ -7,6 +7,7 @@ import type { Credential, CredentialInfo, CredentialStore, MutableModels } from 
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { configRoot, atomicJson } from './settings.js';
 import { crowllmProvider } from './crowllm.js';
+import { sandbaseProvider } from './sandbase.js';
 
 const file = () => path.join(configRoot(), 'credentials.json');
 let queue: Promise<unknown> = Promise.resolve();
@@ -31,6 +32,7 @@ export class FileCredentialStore implements CredentialStore {
 export function appModels(): MutableModels {
   const models = builtinModels({ credentials: new FileCredentialStore() });
   models.setProvider(crowllmProvider());
+  models.setProvider(sandbaseProvider());
   return models;
 }
 /** Stable per-install ID some sign-in flows require. Created on first use. */
