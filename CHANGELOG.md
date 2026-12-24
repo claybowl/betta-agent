@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add Sandbase as a provider at `https://api.sandbase.ai/v1`. Use `sandbase/<model-id>`; save the key with `/login sandbase` or export `SANDBASE_API_KEY`. The model list is read live from the gateway.
+
 - `opencode-go/*` models now send the `x-opencode-session` header (the wake's session key when Doer supplies one) so the OpenCode Go gateway accepts agent runs; without it the gateway rejects every request with `MissingSessionID`. When the bundled catalog lags the Go shelf, the provider is discovered live from the gateway's own `/models` endpoint instead of failing as an unknown model.
 
 - Under Doer, the company's social approver agent (set by the board in Doer) can list the social posts and emails routed to it, approve or reject them with a note, review sampled auto-sent replies, and stop one outlet with a kill switch. Doer enforces who may do this. Post requests can now be replies (`inReplyToId`) with topic `flags` and the `context` they answer.
